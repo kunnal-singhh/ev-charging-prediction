@@ -16,7 +16,7 @@ const CSV_PATH = path.join(
     "ai-service",
     "data",
     "processed",
-    "station_occupancy_30min.csv"
+    "station_session_stats_train.csv"
 );
 
 

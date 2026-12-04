@@ -1,47 +1,33 @@
 const Station = require("../models/Station");
 
 const {
+    getLatestTimestamp,
     predictBatch
 } = require("../services/mlService");
 
 
-const ML_API_URL =
-    process.env.ML_API_URL ||
-    "http://localhost:8000";
+const buildFallbackStations = (stations) =>
+    stations.map((station, index) => {
+        const isOccupied = station.status === "occupied";
+        const occupancyProbability = isOccupied ? 1 : 0;
+        const availabilityProbability = isOccupied ? 0 : 1;
 
-
-const getLatestTimestamp = async () => {
-
-    const response = await fetch(
-        `${ML_API_URL}/latest-timestamp`
-    );
-
-
-    if (!response.ok) {
-
-        const errorText =
-            await response.text();
-
-        throw new Error(
-            `Failed to get latest timestamp: ${errorText}`
-        );
-    }
-
-
-    const data =
-        await response.json();
-
-
-    if (!data.timestamp) {
-
-        throw new Error(
-            "Latest timestamp was not returned by ML service"
-        );
-    }
-
-
-    return data.timestamp;
-};
+        return {
+            stationId: station.stationId,
+            name: station.name,
+            siteId: station.siteId,
+            spaceId: station.spaceId,
+            connectorType: station.connectorType,
+            totalConnectors: station.totalConnectors,
+            prediction: isOccupied ? 1 : 0,
+            status: station.status || "available",
+            occupancyProbability,
+            availabilityProbability,
+            predictionHorizonMinutes: 30,
+            recommendationScore: isOccupied ? 0 : 100,
+            recommendationRank: index + 1
+        };
+    });
 
 
 const getStationPredictions = async (
@@ -82,36 +68,47 @@ const getStationPredictions = async (
          * timestamp from FastAPI.
          */
 
-        const timestamp =
-            req.query.timestamp ||
-            await getLatestTimestamp();
+        let timestamp = req.query.timestamp || null;
+        let predictionResult = null;
 
+        try {
+            if (!timestamp) {
+                timestamp = await getLatestTimestamp();
+            }
 
-        /*
-         * Prepare batch prediction input
-         */
+            /*
+             * Prepare batch prediction input
+             */
 
-        const predictionInput =
-            stations.map(
-                (station) => ({
+            const predictionInput =
+                stations.map(
+                    (station) => ({
+                        station_id: station.stationId,
+                        timestamp
+                    })
+                );
 
-                    station_id:
-                        station.stationId,
+            /*
+             * Call FastAPI once for all stations
+             */
 
-                    timestamp
-
-                })
+            predictionResult =
+                await predictBatch(
+                    predictionInput
+                );
+        } catch (mlError) {
+            console.warn(
+                "ML service unavailable, serving fallback station list:",
+                mlError.message
             );
 
-
-        /*
-         * Call FastAPI once for all stations
-         */
-
-        const predictionResult =
-            await predictBatch(
-                predictionInput
-            );
+            return res.json({
+                count: stations.length,
+                timestamp: null,
+                mlFallback: true,
+                stations: buildFallbackStations(stations)
+            });
+        }
 
 
         /*
@@ -273,6 +270,8 @@ const getStationPredictions = async (
                 rankedResult.length,
 
             timestamp,
+
+            mlFallback: false,
 
             stations:
                 rankedResult

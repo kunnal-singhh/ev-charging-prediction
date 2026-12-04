@@ -4,6 +4,7 @@ const express = require("express");
 const cors = require("cors");
 
 const connectDB = require("./config/db");
+const { warmUpMlService } = require("./services/mlService");
 
 const authRoutes =
     require("./routes/authRoutes");
@@ -37,7 +38,7 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const allowedOrigins = [
     "http://localhost:5173",
-    process.env.FRONTEND_URL
+    process.env.FRONTEND_URL?.replace(/\/+$/, "")
 ].filter(Boolean);
 
 const isAllowedOrigin = (origin) => {
@@ -45,7 +46,7 @@ const isAllowedOrigin = (origin) => {
         return true;
     }
 
-    return /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin);
+    return /^https:\/\/[a-z0-9-]+\.(vercel|netlify)\.app$/i.test(origin);
 };
 
 
@@ -127,4 +128,5 @@ app.listen(PORT, () => {
     console.log(
         `Backend running on http://localhost:${PORT}`
     );
+    warmUpMlService();
 });

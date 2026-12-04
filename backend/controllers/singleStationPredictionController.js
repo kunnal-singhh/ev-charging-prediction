@@ -1,32 +1,5 @@
 const Station = require("../models/Station");
-const { predictBatch } = require("../services/mlService");
-
-const ML_API_URL =
-    process.env.ML_API_URL ||
-    "http://localhost:8000";
-
-const getLatestTimestamp = async () => {
-    const response = await fetch(
-        `${ML_API_URL}/latest-timestamp`
-    );
-
-    if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(
-            `Failed to get latest timestamp: ${errorText}`
-        );
-    }
-
-    const data = await response.json();
-
-    if (!data.timestamp) {
-        throw new Error(
-            "Latest timestamp was not returned by ML service"
-        );
-    }
-
-    return data.timestamp;
-};
+const { getLatestTimestamp, predictBatch } = require("../services/mlService");
 
 const getSingleStationPrediction = async (req, res) => {
     try {
@@ -43,38 +16,66 @@ const getSingleStationPrediction = async (req, res) => {
             });
         }
 
-        // Use query timestamp if provided, else get latest dataset timestamp from FastAPI
-        const timestamp =
-            req.query.timestamp ||
-            (await getLatestTimestamp());
+        let timestamp = req.query.timestamp || null;
 
-        // Ask ML service for prediction
-        const result = await predictBatch([
-            {
-                station_id: stationId,
-                timestamp
+        try {
+            if (!timestamp) {
+                timestamp = await getLatestTimestamp();
             }
-        ]);
 
-        const prediction = result.predictions[0];
+            // Ask ML service for prediction
+            const result = await predictBatch([
+                {
+                    station_id: stationId,
+                    timestamp
+                }
+            ]);
 
-        res.json({
-            stationId: station.stationId,
-            name: station.name,
-            siteId: station.siteId,
-            spaceId: station.spaceId,
-            connectorType: station.connectorType,
-            totalConnectors: station.totalConnectors,
-            prediction: {
-                prediction: prediction.prediction,
-                status: prediction.status,
-                occupancyProbability: prediction.occupancy_probability,
-                availabilityProbability: prediction.availability_probability,
-                predictionHorizonMinutes: prediction.prediction_horizon_minutes,
-                horizonMinutes: prediction.prediction_horizon_minutes
-            },
-            timestamp
-        });
+            const prediction = result.predictions[0];
+
+            return res.json({
+                stationId: station.stationId,
+                name: station.name,
+                siteId: station.siteId,
+                spaceId: station.spaceId,
+                connectorType: station.connectorType,
+                totalConnectors: station.totalConnectors,
+                prediction: {
+                    prediction: prediction.prediction,
+                    status: prediction.status,
+                    occupancyProbability: prediction.occupancy_probability,
+                    availabilityProbability: prediction.availability_probability,
+                    predictionHorizonMinutes: prediction.prediction_horizon_minutes,
+                    horizonMinutes: prediction.prediction_horizon_minutes
+                },
+                timestamp
+            });
+        } catch (mlError) {
+            console.warn(
+                "ML service unavailable for single station, serving fallback:",
+                mlError.message
+            );
+            const isOccupied = station.status === "occupied";
+
+            return res.json({
+                stationId: station.stationId,
+                name: station.name,
+                siteId: station.siteId,
+                spaceId: station.spaceId,
+                connectorType: station.connectorType,
+                totalConnectors: station.totalConnectors,
+                mlFallback: true,
+                prediction: {
+                    prediction: isOccupied ? 1 : 0,
+                    status: station.status || "available",
+                    occupancyProbability: isOccupied ? 1 : 0,
+                    availabilityProbability: isOccupied ? 0 : 1,
+                    predictionHorizonMinutes: 30,
+                    horizonMinutes: 30
+                },
+                timestamp: null
+            });
+        }
     } catch (error) {
         console.error(
             "Single station prediction error:",
@@ -89,4 +90,4 @@ const getSingleStationPrediction = async (req, res) => {
 
 module.exports = {
     getSingleStationPrediction
-};
+};

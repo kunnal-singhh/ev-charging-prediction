@@ -11,6 +11,7 @@ export default function Dashboard() {
   const [filter, setFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [mlFallback, setMlFallback] = useState(false);
   const [predictionTimestamp, setPredictionTimestamp] = useState(null);
 
   /*
@@ -26,6 +27,7 @@ export default function Dashboard() {
         if (cancelled) return;
 
         setStations(result.stations || []);
+        setMlFallback(Boolean(result.mlFallback));
         setPredictionTimestamp(result.timestamp || null);
       } catch (err) {
         if (cancelled) return;
@@ -46,6 +48,31 @@ export default function Dashboard() {
   }, []);
 
   /*
+   * Auto-retry once in background if AI microservice was cold-starting
+   */
+  useEffect(() => {
+    if (!mlFallback) return;
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await getStationPredictions();
+        if (cancelled) return;
+        setStations(result.stations || []);
+        setMlFallback(Boolean(result.mlFallback));
+        setPredictionTimestamp(result.timestamp || null);
+      } catch {
+        // Keep current fallback station list
+      }
+    }, 6000);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [mlFallback]);
+
+  /*
    * Refresh station predictions
    */
   const handleRefresh = async () => {
@@ -56,6 +83,7 @@ export default function Dashboard() {
       const result = await getStationPredictions();
 
       setStations(result.stations || []);
+      setMlFallback(Boolean(result.mlFallback));
       setPredictionTimestamp(result.timestamp || null);
     } catch (err) {
       console.error("Dashboard prediction error:", err);
@@ -168,6 +196,24 @@ export default function Dashboard() {
             </div>
           </div>
         </section>
+
+        {/* Warm-up banner when AI microservice is cold-starting */}
+        {mlFallback && stations.length > 0 && (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 flex items-center justify-between shadow-xs">
+            <div className="flex items-center gap-2">
+              <svg className="w-5 h-5 text-amber-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              <span>AI prediction service is waking up — displaying station directory. Click Refresh in a moment for live 30-min ML scores.</span>
+            </div>
+            <button
+              onClick={handleRefresh}
+              className="text-xs font-bold underline hover:no-underline shrink-0 ml-3"
+            >
+              Refresh ML
+            </button>
+          </div>
+        )}
 
         {/* Global Error Banner if refresh fails with existing data */}
         {error && stations.length > 0 && (

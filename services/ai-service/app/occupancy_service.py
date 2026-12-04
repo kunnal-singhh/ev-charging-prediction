@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 from pathlib import Path
 
@@ -7,6 +8,13 @@ from pathlib import Path
 # ---------------------------------------------------------
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+NPZ_PATH = (
+    BASE_DIR
+    / "data"
+    / "processed"
+    / "station_occupancy_30min.npz"
+)
 
 CSV_PATH = (
     BASE_DIR
@@ -40,41 +48,58 @@ GLOBAL_AVG_SESSION_DURATION = 164.55
 
 print("Loading occupancy dataset...")
 
-occupancy_df = pd.read_csv(
-    CSV_PATH,
-    usecols=[
-        "stationID",
-        "timestamp",
-        "occupied"
-    ]
-)
+if NPZ_PATH.exists():
+    archive = np.load(NPZ_PATH)
+    _stations = [str(s) for s in archive["stations"]]
+    _ts_epoch = archive["ts_epoch"]
+    _occupied_matrix = archive["occupied"]
+    _station_to_idx = {sid: idx for idx, sid in enumerate(_stations)}
+    _ts_to_idx = {int(ts): idx for idx, ts in enumerate(_ts_epoch)}
+    _LATEST_TIMESTAMP = pd.Timestamp(int(_ts_epoch.max()), unit="s", tz="UTC")
+    occupancy_df = None
+    print(
+        f"Occupancy dataset loaded (NPZ): "
+        f"{_occupied_matrix.size:,} records"
+    )
+else:
+    occupancy_df = pd.read_csv(
+        CSV_PATH,
+        usecols=[
+            "stationID",
+            "timestamp",
+            "occupied"
+        ]
+    )
 
-occupancy_df["timestamp"] = pd.to_datetime(
-    occupancy_df["timestamp"],
-    utc=True
-)
+    occupancy_df["timestamp"] = pd.to_datetime(
+        occupancy_df["timestamp"],
+        utc=True
+    )
 
-occupancy_df = occupancy_df.dropna(
-    subset=[
-        "stationID",
-        "timestamp",
-        "occupied"
-    ]
-)
+    occupancy_df = occupancy_df.dropna(
+        subset=[
+            "stationID",
+            "timestamp",
+            "occupied"
+        ]
+    )
 
-occupancy_df = occupancy_df.set_index(
-    ["stationID", "timestamp"]
-).sort_index()
+    occupancy_df = occupancy_df.set_index(
+        ["stationID", "timestamp"]
+    ).sort_index()
 
-# Cache the latest timestamp from the loaded dataset
-_LATEST_TIMESTAMP = occupancy_df.index.get_level_values(
-    "timestamp"
-).max()
+    # Cache the latest timestamp from the loaded dataset
+    _LATEST_TIMESTAMP = occupancy_df.index.get_level_values(
+        "timestamp"
+    ).max()
 
-print(
-    f"Occupancy dataset loaded: "
-    f"{len(occupancy_df):,} records"
-)
+    _station_to_idx = None
+    _ts_to_idx = None
+    _occupied_matrix = None
+    print(
+        f"Occupancy dataset loaded (CSV): "
+        f"{len(occupancy_df):,} records"
+    )
 
 
 def get_latest_timestamp():
@@ -176,16 +201,19 @@ def get_station_avg_duration(station_id: str) -> float:
 # Get occupancy history
 # ---------------------------------------------------------
 
+def _to_utc_timestamp(timestamp) -> pd.Timestamp:
+    ts = pd.Timestamp(timestamp)
+    if ts.tzinfo is None:
+        return ts.tz_localize("UTC")
+    return ts.tz_convert("UTC")
+
+
 def get_occupancy_history(
     station_id,
     timestamp
 ):
 
-    timestamp = pd.Timestamp(
-        timestamp,
-        tz="UTC"
-    )
-
+    timestamp = _to_utc_timestamp(timestamp)
 
     # Four previous 30-minute intervals
     history_times = [
@@ -195,9 +223,28 @@ def get_occupancy_history(
         timestamp - pd.Timedelta(minutes=30)
     ]
 
+    if _occupied_matrix is not None:
+        s_idx = _station_to_idx.get(str(station_id))
+        if s_idx is None:
+            raise ValueError(
+                f"No occupancy history found for "
+                f"station '{station_id}' at "
+                f"{history_times[0]}."
+            )
+
+        history = []
+        for history_time in history_times:
+            t_idx = _ts_to_idx.get(int(history_time.timestamp()))
+            if t_idx is None:
+                raise ValueError(
+                    f"No occupancy history found for "
+                    f"station '{station_id}' at "
+                    f"{history_time}."
+                )
+            history.append(int(_occupied_matrix[s_idx, t_idx]))
+        return history
 
     history = []
-
 
     for history_time in history_times:
 
@@ -227,7 +274,6 @@ def get_occupancy_history(
                 f"{history_time}."
             )
 
-
     return history
 
 
@@ -240,11 +286,7 @@ def get_batch_occupancy_history(
     timestamp
 ):
 
-    timestamp = pd.Timestamp(
-        timestamp,
-        tz="UTC"
-    )
-
+    timestamp = _to_utc_timestamp(timestamp)
 
     history_times = [
         timestamp - pd.Timedelta(minutes=120),
@@ -253,6 +295,33 @@ def get_batch_occupancy_history(
         timestamp - pd.Timedelta(minutes=30)
     ]
 
+    if _occupied_matrix is not None:
+        ts_indices = []
+        for history_time in history_times:
+            t_idx = _ts_to_idx.get(int(history_time.timestamp()))
+            ts_indices.append((history_time, t_idx))
+
+        results = {}
+        for station_id in station_ids:
+            s_idx = _station_to_idx.get(str(station_id))
+            if s_idx is None:
+                raise ValueError(
+                    f"No occupancy history found "
+                    f"for station '{station_id}' "
+                    f"at '{history_times[0]}'."
+                )
+
+            station_values = []
+            for history_time, t_idx in ts_indices:
+                if t_idx is None:
+                    raise ValueError(
+                        f"No occupancy history found "
+                        f"for station '{station_id}' "
+                        f"at '{history_time}'."
+                    )
+                station_values.append(int(_occupied_matrix[s_idx, t_idx]))
+            results[station_id] = station_values
+        return results
 
     # Build MultiIndex for all requested stations/times
     lookup_keys = [
@@ -260,7 +329,6 @@ def get_batch_occupancy_history(
         for station_id in station_ids
         for history_time in history_times
     ]
-
 
     lookup_index = pd.MultiIndex.from_tuples(
         lookup_keys,
@@ -270,14 +338,11 @@ def get_batch_occupancy_history(
         ]
     )
 
-
     values = occupancy_df.reindex(
         lookup_index
     )["occupied"]
 
-
     results = {}
-
 
     for station_id in station_ids:
 
@@ -289,7 +354,6 @@ def get_batch_occupancy_history(
                 (station_id, history_time)
             ]
 
-
             if pd.isna(value):
 
                 raise ValueError(
@@ -298,13 +362,10 @@ def get_batch_occupancy_history(
                     f"at '{history_time}'."
                 )
 
-
             station_values.append(
                 int(value)
             )
 
-
         results[station_id] = station_values
 
-
-    return results
+    return results

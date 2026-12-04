@@ -38,13 +38,14 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        origin
+        origin.rstrip("/")
         for origin in [
             "http://localhost:5173",
             os.getenv("FRONTEND_URL")
         ]
         if origin
     ],
+    allow_origin_regex=r"^https://[a-z0-9-]+\.(vercel|netlify)\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"]
@@ -289,4 +290,4 @@ def predict_batch(request: BatchPredictionRequest):
         raise HTTPException(
             status_code=500,
             detail="Batch prediction failed"
-        )
+        )
