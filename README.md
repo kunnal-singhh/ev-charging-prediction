@@ -163,7 +163,7 @@ To strictly prevent temporal leakage and simulate realistic forward deployment, 
 | Split | UTC Date Range | 30-Min Intervals | Proportion | Positive Prevalence |
 | :--- | :--- | :---: | :---: | :---: |
 | **Training (Train)** | 2019-10-10 00:00:00 $\to$ 2021-06-30 23:59:59 | 1,662,925 | 89.34% | 3.54% (58,812 / 1,662,925) |
-| **Validation (Val)** | 2021-07-01 00:00:00 $\to$ 2021-08-14 23:59:59 | 118,800 | 6.38% | 3.76% (4,467 / 118,800) |
+| **Validation (Val)** | 2021-07-01 00:00:00 $\to$ 2021-08-14 23:59:59 | 118,800 | 6.38% | 4.00% (4,754 / 118,800) |
 | **Test (Test)** | 2021-08-15 00:00:00 $\to$ 2021-09-14 23:59:59 | 79,585 | 4.28% | 5.61% (4,467 / 79,585) |
 | **Total** | **2019-10-10 $\to$ 2021-09-14** | **1,861,310** | **100.00%** | **—** |
 
@@ -328,7 +328,7 @@ $$\text{Brier Score} = \frac{1}{N}\sum_{i=1}^N (\hat{p}_i - y_i)^2$$
 - **Features:**
   - Singleton memory load of the 1,861,585-record occupancy dataset and training priors ($1,320$ rates, $55$ session stats).
   - High-performance vectorized batch inference with NumPy matrices.
-  - Sub-millisecond evaluation per prediction item.
+  - Measured inference latency (`services/ai-service/bench_inference.py`, excluding HTTP overhead): **0.38 ms** median (`0.51 ms` p95) single-item and **2.14 ms** total (`0.021 ms/item`) median for batch=100 (**19.44 ms** / `0.019 ms/item` median at batch=1,000); `model.predict_proba` alone takes **0.27 ms** (batch=1), **0.43 ms** (batch=100), and **0.90 ms** (batch=1,000).
   - Structured Pydantic request/response schemas with input validation.
 
 ---
